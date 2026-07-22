@@ -101,11 +101,11 @@ public class PatientPlacer : MonoBehaviour
     {
         if (!pinchDown) return;
         if (Time.time - stateSwitchTime < pinchCooldown) return;
-
+        //lockedGroundPosition + Vector3.up * 0.6f + lockedRotation * new Vector3(.3f, -.5f, 0f)
         // spawn patient
         GameObject patient = Instantiate(
             patientPrefab,
-            lockedGroundPosition + Vector3.up * 0.6f + lockedRotation * new Vector3(.3f, -.5f, 0f),
+            lockedGroundPosition + Vector3.up * -0.05f + lockedRotation * new Vector3(.3f, -.5f, 0f),
             lockedRotation * Quaternion.Euler(-90f, 0f, 0f)
         );
 

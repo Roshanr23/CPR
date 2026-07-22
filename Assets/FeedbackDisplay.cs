@@ -18,7 +18,7 @@ public class FeedbackDisplay : MonoBehaviour
 
     // AHA targets
     private float minDepth = 0.05f;
-    private float maxDepth = 0.06f;
+    private float maxDepth = 0.085f;
     private float minRate = 100f;
     private float maxRate = 120f;
 
@@ -27,9 +27,52 @@ public class FeedbackDisplay : MonoBehaviour
     private Color colorBad = new Color(0.9f, 0.2f, 0.2f);
     private Color colorWarning = new Color(0.9f, 0.7f, 0.1f);
 
+    // shallow warning
+    private bool isShallowWarningActive = false;
+    private float shallowWarningTimer = 0f;
+    private float shallowWarningDuration = 1.5f;
+
+    void Start()
+    {
+        compressionTracker.onShallowCompression += TriggerShallowWarning;
+    }
+
+    void OnDestroy()
+    {
+        compressionTracker.onShallowCompression -= TriggerShallowWarning;
+    }
+
+    private void TriggerShallowWarning()
+    {
+        isShallowWarningActive = true;
+        shallowWarningTimer = shallowWarningDuration;
+    }
+
     void Update()
     {
         if (!compressionTracker.isCalibrated) return;
+
+        // shallow warning overrides everything else
+        if (isShallowWarningActive)
+        {
+            shallowWarningTimer -= Time.deltaTime;
+
+            // blink at 4hz
+            bool blinkOn = Mathf.Sin(Time.time * 25f) > 0;
+            feedbackText.text = "Press deeper!";
+            feedbackText.color = blinkOn ? colorBad : Color.clear;
+
+            // still update depth bar and rate during warning
+            UpdateDepthDisplay();
+            UpdateRateDisplay();
+
+            if (shallowWarningTimer <= 0f)
+            {
+                isShallowWarningActive = false;
+                feedbackText.color = Color.white;
+            }
+            return;
+        }
 
         UpdateDepthDisplay();
         UpdateRateDisplay();

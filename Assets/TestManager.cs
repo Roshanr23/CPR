@@ -22,7 +22,7 @@ public class TestManager : MonoBehaviour
     private enum TestState { WaitingToStart, Running, Complete }
     private TestState state = TestState.WaitingToStart;
 
-    private float testDuration = 120f; // 2 minutes
+    private float testDuration = 60f; // 1 minute
     private float timeRemaining;
     private bool pinchLastFrame = false;
 

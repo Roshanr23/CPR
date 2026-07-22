@@ -12,8 +12,8 @@ public class CompressionTracker : MonoBehaviour
     private float chestSurfaceHeight;
 
     [Header("Compression Detection")]
-    public float minDepthMeters = 0.0508f;  // 2.0 inches
-    public float maxDepthMeters = 0.061f;   // 2.4 inches
+    public float minDepthMeters = 0.05f;  // 5cm — keep this
+    public float maxDepthMeters = 0.085f; // 8.5cm — raised to match real data
     public float compressionThreshold = 0.015f; // min dip to count as compression
 
     private bool isDescending = false;
@@ -24,6 +24,7 @@ public class CompressionTracker : MonoBehaviour
     // drift detection
     private int framesSinceLastCompression = 0;
     public int recalibrationPromptThreshold = 300; // ~5 sec at 60fps
+    public System.Action onShallowCompression;
 
     void Update()
 {
@@ -102,11 +103,17 @@ public class CompressionTracker : MonoBehaviour
 }
 
     private void RegisterCompression(float peakDepth)
+{
+    compressionDepths.Add(peakDepth);
+    compressionTimestamps.Add(Time.time);
+    Debug.Log($"Compression registered — depth: {peakDepth * 100f:F1}cm, rate: {GetCurrentRate():F0} BPM");
+
+    // fire shallow warning if under minimum depth
+    if (peakDepth < minDepthMeters)
     {
-        compressionDepths.Add(peakDepth);
-        compressionTimestamps.Add(Time.time);
-        Debug.Log($"Compression registered — depth: {peakDepth * 100f:F1}cm, rate: {GetCurrentRate():F0} BPM");
+        onShallowCompression?.Invoke();
     }
+}
 
     // --- METRICS ---
     public float GetLastCompressionDepth()
