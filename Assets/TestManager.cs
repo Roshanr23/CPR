@@ -1,58 +1,71 @@
 using UnityEngine;
-using TMPro;
-using UnityEngine.UI;
 
 public class TestManager : MonoBehaviour
 {
     [Header("References")]
     public CompressionTracker compressionTracker;
     public OVRHand rightHand;
+    public PatientPlacer patientPlacer; // used to recalibrate from the results panel
+    public TrainerUI trainerUI;
 
-    [Header("HUD Elements — hide after test")]
-    public TextMeshProUGUI rateText;
-    public TextMeshProUGUI feedbackText;
-    public Image depthBarFill;
-
-    [Header("Shared")]
-    public TextMeshProUGUI timerText; // shows countdown during test, stays on for results
-
-    [Header("Results Elements — show after test")]
-    public TextMeshProUGUI resultsText;
+    [Header("Test")]
+    public float testDuration = 60f; // 1 minute
+    public float passMark = 80f;
 
     private enum TestState { WaitingToStart, Running, Complete }
     private TestState state = TestState.WaitingToStart;
 
-    private float testDuration = 60f; // 1 minute
     private float timeRemaining;
+    private float completedAt;
+    private bool readyShown = false;
     private bool pinchLastFrame = false;
+    private bool leftPinchLastFrame = false;
+    private const float resultsInputDelay = 1f; // ignore pinches while the results appear
 
     void Start()
     {
-        // hide results at start
-        resultsText.gameObject.SetActive(false);
-        timerText.text = "Pinch to start test";
+        if (trainerUI == null) trainerUI = GetComponent<TrainerUI>();
+        if (patientPlacer == null) patientPlacer = FindObjectOfType<PatientPlacer>();
     }
 
     void Update()
     {
+        // track pinch edges every frame so a held pinch never counts twice
+        bool pinchDown = PinchDown(rightHand, ref pinchLastFrame);
+        bool leftPinchDown = PinchDown(patientPlacer != null ? patientPlacer.leftHand : null, ref leftPinchLastFrame);
+
         switch (state)
         {
             case TestState.WaitingToStart:
-                HandleWaitingToStart();
+                HandleWaitingToStart(pinchDown);
                 break;
             case TestState.Running:
                 HandleRunning();
                 break;
+            case TestState.Complete:
+                HandleComplete(pinchDown, leftPinchDown);
+                break;
         }
     }
 
-    private void HandleWaitingToStart()
+    private static bool PinchDown(OVRHand hand, ref bool lastFrame)
+    {
+        bool isPinching = hand != null && hand.IsTracked && hand.GetFingerIsPinching(OVRHand.HandFinger.Index);
+        bool down = isPinching && !lastFrame;
+        lastFrame = isPinching;
+        return down;
+    }
+
+    private void HandleWaitingToStart(bool pinchDown)
     {
         if (!compressionTracker.isCalibrated) return;
 
-        bool isPinching = rightHand.GetFingerIsPinching(OVRHand.HandFinger.Index);
-        bool pinchDown = isPinching && !pinchLastFrame;
-        pinchLastFrame = isPinching;
+        if (!readyShown)
+        {
+            trainerUI.ShowReady(testDuration);
+            readyShown = true;
+            return; // the calibration pinch shouldn't also start the test
+        }
 
         if (pinchDown)
         {
@@ -63,9 +76,7 @@ public class TestManager : MonoBehaviour
     private void HandleRunning()
     {
         timeRemaining -= Time.deltaTime;
-        int minutes = Mathf.FloorToInt(timeRemaining / 60f);
-        int seconds = Mathf.FloorToInt(timeRemaining % 60f);
-        timerText.text = $"{minutes}:{seconds:00}";
+        trainerUI.SetTimer(timeRemaining, testDuration);
 
         if (timeRemaining <= 0f)
         {
@@ -73,55 +84,84 @@ public class TestManager : MonoBehaviour
         }
     }
 
+    private void HandleComplete(bool pinchDown, bool leftPinchDown)
+    {
+        if (Time.time - completedAt < resultsInputDelay) return;
+
+        if (pinchDown)
+        {
+            // try again: back to the ready screen with the same calibration
+            state = TestState.WaitingToStart;
+            readyShown = false;
+        }
+        else if (leftPinchDown && patientPlacer != null)
+        {
+            state = TestState.WaitingToStart;
+            readyShown = false;
+            patientPlacer.BeginRecalibration();
+        }
+    }
+
     private void StartTest()
     {
         state = TestState.Running;
         timeRemaining = testDuration;
-        timerText.text = "2:00";
+        compressionTracker.ResetSession();
+        trainerUI.ShowHud();
+        trainerUI.SetTimer(timeRemaining, testDuration);
         Debug.Log("Test started");
     }
 
     private void EndTest()
     {
         state = TestState.Complete;
-
-        // hide HUD elements
-        rateText.gameObject.SetActive(false);
-        feedbackText.gameObject.SetActive(false);
-        depthBarFill.gameObject.SetActive(false);
-        timerText.gameObject.SetActive(false);
-
-        // show results
-        resultsText.gameObject.SetActive(true);
-        resultsText.text = BuildResultsText();
-
+        completedAt = Time.time;
+        trainerUI.ShowResults(BuildResults());
         Debug.Log("Test complete");
     }
 
-    private string BuildResultsText()
+    private TrainerUI.Results BuildResults()
     {
-        float depthScore = compressionTracker.GetDepthAccuracyScore();
-        float rateScore = compressionTracker.GetRateAccuracyScore();
-        float consistencyScore = compressionTracker.GetConsistencyScore();
-        float overallScore = (depthScore + rateScore + consistencyScore) / 3f;
-        int totalCompressions = compressionTracker.GetCompressionCount();
+        var r = new TrainerUI.Results
+        {
+            depthScore = compressionTracker.GetDepthAccuracyScore(),
+            rateScore = compressionTracker.GetRateAccuracyScore(),
+            consistencyScore = compressionTracker.GetConsistencyScore(),
+            count = compressionTracker.GetCompressionCount(),
+            averageRate = compressionTracker.GetAverageRate(),
+            durationSeconds = testDuration,
+        };
+        r.overall = (r.depthScore + r.rateScore + r.consistencyScore) / 3f;
+        foreach (float d in compressionTracker.GetAllDepths()) r.depthsCm.Add(d * 100f);
 
-        string depthGrade = depthScore >= 80f ? "<color=#33CC33>PASS</color>" : "<color=#CC3333>FAIL</color>";
-        string rateGrade = rateScore >= 80f ? "<color=#33CC33>PASS</color>" : "<color=#CC3333>FAIL</color>";
-        string consistencyGrade = consistencyScore >= 80f ? "<color=#33CC33>PASS</color>" : "<color=#CC3333>FAIL</color>";
+        string depthRange = $"{compressionTracker.minDepthMeters * 100f:0.#}–{compressionTracker.maxDepthMeters * 100f:0.#} cm";
 
-        string coaching = "";
-        if (depthScore < 80f) coaching += "• Work on compression depth (target 5-6cm)\n";
-        if (rateScore < 80f) coaching += "• Work on compression rate (target 100-120 BPM)\n";
-        if (consistencyScore < 80f) coaching += "• Work on consistency — keep depth steady\n";
-        if (coaching == "") coaching = "Excellent technique!";
+        if (r.count == 0)
+        {
+            r.headline = "No compressions detected.";
+            r.tips.Add("Keep your right hand in view of the headset while you push.");
+            r.tips.Add("If depth never registers, recalibrate with your hand flat on the cushion.");
+            return r;
+        }
 
-        return $"TEST COMPLETE\n\n" +
-               $"Total Compressions: {totalCompressions}\n" +
-               $"Overall Score: {overallScore:F0}%\n\n" +
-               $"Depth Accuracy: {depthScore:F0}% {depthGrade}\n" +
-               $"Rate Accuracy: {rateScore:F0}% {rateGrade}\n" +
-               $"Consistency: {consistencyScore:F0}% {consistencyGrade}\n\n" +
-               $"{coaching}";
+        if (r.depthScore < passMark) r.tips.Add($"Work on depth. Lock your elbows and use your body weight to reach {depthRange}.");
+        if (r.rateScore < passMark) r.tips.Add("Work on rate. Follow the on-screen beat to stay between 100 and 120 per minute.");
+        if (r.consistencyScore < passMark) r.tips.Add("Work on consistency. Aim for the same depth every push, even as you tire.");
+
+        if (r.tips.Count == 0)
+        {
+            r.headline = "Passed. Strong, steady compressions.";
+            r.tips.Add("Depth, rate and consistency all on target. Keep practising to make it automatic.");
+        }
+        else
+        {
+            // name the weakest area
+            string weakest = "depth";
+            float lowest = r.depthScore;
+            if (r.rateScore < lowest) { weakest = "rate"; lowest = r.rateScore; }
+            if (r.consistencyScore < lowest) weakest = "consistency";
+            r.headline = $"Not yet. Focus on {weakest}.";
+        }
+        return r;
     }
 }

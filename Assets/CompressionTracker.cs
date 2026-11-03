@@ -78,6 +78,16 @@ public class CompressionTracker : MonoBehaviour
         Debug.Log($"Chest surface calibrated at Y = {chestSurfaceHeight}");
     }
 
+    // clears recorded compressions but keeps the calibration, e.g. at the start of a test
+    public void ResetSession()
+    {
+        compressionDepths.Clear();
+        compressionTimestamps.Clear();
+        isDescending = false;
+        currentPeakDepth = 0f;
+        framesSinceLastCompression = 0;
+    }
+
     // --- COMPRESSION DETECTION ---
     private void TrackCompressionCycle(float depth)
 {
@@ -138,6 +148,23 @@ public class CompressionTracker : MonoBehaviour
         return avgInterval > 0 ? 60f / avgInterval : 0f;
     }
 
+    public float GetAverageDepth()
+    {
+        if (compressionDepths.Count == 0) return 0f;
+        float sum = 0f;
+        foreach (float d in compressionDepths) sum += d;
+        return sum / compressionDepths.Count;
+    }
+
+    // rate across the whole session rather than the last few compressions
+    public float GetAverageRate()
+    {
+        int n = compressionTimestamps.Count;
+        if (n < 2) return 0f;
+        float totalTime = compressionTimestamps[n - 1] - compressionTimestamps[0];
+        return totalTime > 0 ? 60f * (n - 1) / totalTime : 0f;
+    }
+
     public int GetCompressionCount() => compressionDepths.Count;
     public List<float> GetAllDepths() => compressionDepths;
     public List<float> GetAllTimestamps() => compressionTimestamps;
@@ -168,7 +195,7 @@ public class CompressionTracker : MonoBehaviour
         return (float)inRange / compressionDepths.Count * 100f;
     }
 
-    public float GetRateAccuracyScore(float targetMin = 100f, float targetMax = 120f)
+    public float GetRateAccuracyScore(float targetMin = 95f, float targetMax = 125f)
     {
         if (compressionTimestamps.Count < 2) return 0f;
         int validIntervals = 0;
@@ -197,7 +224,7 @@ public class CompressionTracker : MonoBehaviour
         variance /= compressionDepths.Count;
         float stdDev = Mathf.Sqrt(variance);
 
-        float score = 100f - (stdDev / 0.02f * 100f);
+        float score = 100f - (stdDev / 0.04f * 100f); // changed 0.02f to 0.04f
         return Mathf.Clamp(score, 0f, 100f);
     }
 }

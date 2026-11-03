@@ -1,31 +1,21 @@
 using UnityEngine;
-using UnityEngine.UI;
-using TMPro;
+using Tone = UIKit.Tone;
+using IconKind = UIKit.IconKind;
 
+// Turns live compression metrics into the coaching state shown on the HUD.
 public class FeedbackDisplay : MonoBehaviour
 {
     [Header("References")]
     public CompressionTracker compressionTracker;
+    public TrainerUI trainerUI;
 
-    [Header("Depth Bar")]
-    public Image depthBarFill;
-    public float maxDisplayDepth = 0.15f;
+    [Header("Rate target (per min)")]
+    public float minRate = 100f;
+    public float maxRate = 120f;
 
-    [Header("Text")]
-    public TextMeshProUGUI rateText;
-    public TextMeshProUGUI depthText;
-    public TextMeshProUGUI feedbackText;
-
-    // AHA targets
-    private float minDepth = 0.05f;
-    private float maxDepth = 0.085f;
-    private float minRate = 100f;
-    private float maxRate = 120f;
-
-    // colors
-    private Color colorGood = new Color(0.2f, 0.8f, 0.2f);
-    private Color colorBad = new Color(0.9f, 0.2f, 0.2f);
-    private Color colorWarning = new Color(0.9f, 0.7f, 0.1f);
+    // depth targets come from the tracker so the HUD matches what gets scored
+    private float MinDepth => compressionTracker.minDepthMeters;
+    private float MaxDepth => compressionTracker.maxDepthMeters;
 
     // shallow warning
     private bool isShallowWarningActive = false;
@@ -34,6 +24,8 @@ public class FeedbackDisplay : MonoBehaviour
 
     void Start()
     {
+        if (trainerUI == null) trainerUI = GetComponent<TrainerUI>();
+        trainerUI.SetTargets(MinDepth * 100f, MaxDepth * 100f, minRate, maxRate);
         compressionTracker.onShallowCompression += TriggerShallowWarning;
     }
 
@@ -50,110 +42,64 @@ public class FeedbackDisplay : MonoBehaviour
 
     void Update()
     {
-        if (!compressionTracker.isCalibrated) return;
+        if (!compressionTracker.isCalibrated || !trainerUI.IsHudVisible) return;
 
-        // shallow warning overrides everything else
         if (isShallowWarningActive)
         {
             shallowWarningTimer -= Time.deltaTime;
-
-            // blink at 4hz
-            bool blinkOn = Mathf.Sin(Time.time * 25f) > 0;
-            feedbackText.text = "Press deeper!";
-            feedbackText.color = blinkOn ? colorBad : Color.clear;
-
-            // still update depth bar and rate during warning
-            UpdateDepthDisplay();
-            UpdateRateDisplay();
-
-            if (shallowWarningTimer <= 0f)
-            {
-                isShallowWarningActive = false;
-                feedbackText.color = Color.white;
-            }
-            return;
+            if (shallowWarningTimer <= 0f) isShallowWarningActive = false;
         }
 
-        UpdateDepthDisplay();
-        UpdateRateDisplay();
-        UpdateFeedbackText();
+        trainerUI.SetHud(BuildHudState());
     }
 
-    private void UpdateDepthDisplay()
+    private TrainerUI.HudState BuildHudState()
     {
         float depth = compressionTracker.GetLastCompressionDepth();
-
-        if (depthBarFill != null)
-        {
-            depthBarFill.fillAmount = Mathf.Clamp01(depth / maxDisplayDepth);
-
-            if (depth < minDepth)
-                depthBarFill.color = colorWarning;
-            else if (depth > maxDepth)
-                depthBarFill.color = colorBad;
-            else
-                depthBarFill.color = colorGood;
-        }
-
-        if (depthText != null)
-        {
-            depthText.text = $"Depth: {depth * 100f:F1}cm";
-            depthText.color = (depth >= minDepth && depth <= maxDepth) ? colorGood : colorBad;
-        }
-    }
-
-    private void UpdateRateDisplay()
-    {
         float rate = compressionTracker.GetCurrentRate();
+        float depthCm = depth * 100f;
 
-        if (rateText != null)
+        var s = new TrainerUI.HudState
         {
-            rateText.text = rate > 0 ? $"Rate: {rate:F0} BPM" : "Rate: --";
-            rateText.color = (rate >= minRate && rate <= maxRate) ? colorGood : colorBad;
-        }
-    }
+            depthCm = depthCm,
+            rate = rate,
+            count = compressionTracker.GetCompressionCount(),
+            depthOnTargetPct = compressionTracker.GetDepthAccuracyScore(),
+            averageDepthCm = compressionTracker.GetAverageDepth() * 100f,
+            depthTone = depth <= 0f ? Tone.Neutral : depth < MinDepth ? Tone.Low : depth > MaxDepth ? Tone.High : Tone.Good,
+            rateTone = rate <= 0f ? Tone.Neutral : rate < minRate ? Tone.Low : rate > maxRate ? Tone.High : Tone.Good,
+        };
 
-    private void UpdateFeedbackText()
-    {
-        if (feedbackText == null) return;
+        string depthTarget = $"Aim for {MinDepth * 100f:0.#} to {MaxDepth * 100f:0.#} cm.";
+        string rateTarget = $"Match the beat at {trainerUI.metronomeBpm:F0}.";
 
-        float depth = compressionTracker.GetLastCompressionDepth();
-        float rate = compressionTracker.GetCurrentRate();
-
-        bool depthOk = depth >= minDepth && depth <= maxDepth;
-        bool rateOk = rate >= minRate && rate <= maxRate;
-
-        if (depth == 0 && rate == 0)
+        // shallow warning overrides everything else
+        if (isShallowWarningActive || (depth > 0f && depth < MinDepth))
         {
-            feedbackText.text = "Begin compressions";
-            feedbackText.color = Color.white;
-            return;
+            Set(ref s, "Press deeper", $"Last push {depthCm:F1} cm. {depthTarget}", Tone.Low, IconKind.ArrowDown);
+            s.emphasize = isShallowWarningActive;
         }
-
-        if (depthOk && rateOk)
-        {
-            feedbackText.text = "Great technique!";
-            feedbackText.color = colorGood;
-        }
-        else if (depth < minDepth)
-        {
-            feedbackText.text = "Press deeper";
-            feedbackText.color = colorWarning;
-        }
-        else if (depth > maxDepth)
-        {
-            feedbackText.text = "Too deep";
-            feedbackText.color = colorBad;
-        }
+        else if (depth <= 0f)
+            Set(ref s, "Begin compressions", "Heel of hand on the centre of the chest. Push hard and fast.", Tone.Neutral, IconKind.PushDown);
+        else if (depth > MaxDepth)
+            Set(ref s, "Ease off a little", $"Last push {depthCm:F1} cm. {depthTarget}", Tone.High, IconKind.ArrowUp);
+        else if (rate <= 0f)
+            Set(ref s, "Good depth", "Keep going to set your rhythm.", Tone.Good, IconKind.Check);
         else if (rate < minRate)
-        {
-            feedbackText.text = "Speed up";
-            feedbackText.color = colorWarning;
-        }
+            Set(ref s, "Speed up", $"{rate:F0} per minute. {rateTarget}", Tone.Low, IconKind.Gauge);
         else if (rate > maxRate)
-        {
-            feedbackText.text = "Slow down";
-            feedbackText.color = colorBad;
-        }
+            Set(ref s, "Slow down", $"{rate:F0} per minute. {rateTarget}", Tone.High, IconKind.Gauge);
+        else
+            Set(ref s, "Great technique", "Depth and rate both on target. Keep this rhythm.", Tone.Good, IconKind.Check);
+
+        return s;
+    }
+
+    private static void Set(ref TrainerUI.HudState s, string cue, string detail, Tone tone, IconKind icon)
+    {
+        s.cue = cue;
+        s.detail = detail;
+        s.cueTone = tone;
+        s.icon = icon;
     }
 }

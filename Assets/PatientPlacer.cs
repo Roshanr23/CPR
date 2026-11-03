@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.UI;
 
 public class PatientPlacer : MonoBehaviour
 {
@@ -14,8 +13,7 @@ public class PatientPlacer : MonoBehaviour
     public CompressionTracker compressionTracker;
 
     [Header("UI")]
-    public GameObject instructionCanvas;
-    public Text instructionText;
+    public TrainerUI trainerUI;
 
     // state machine
     private enum PlacementState { Aiming, QuadLocked, PatientSpawned, Complete }
@@ -34,8 +32,9 @@ public class PatientPlacer : MonoBehaviour
 
     void Start()
     {
+        if (trainerUI == null) trainerUI = FindObjectOfType<TrainerUI>();
         previewQuad.SetActive(false);
-        SetInstruction("Point at the ground to place your patient");
+        trainerUI.ShowSetupStep(1);
     }
 
     void Update()
@@ -92,7 +91,7 @@ public class PatientPlacer : MonoBehaviour
             lockedRotation = Quaternion.Euler(90f, headYaw, 0f);
             state = PlacementState.QuadLocked;
             stateSwitchTime = Time.time;
-            SetInstruction("Place your cushion on the marked spot, then pinch again");
+            trainerUI.ShowSetupStep(2);
         }
     }
 
@@ -113,7 +112,7 @@ public class PatientPlacer : MonoBehaviour
 
         state = PlacementState.PatientSpawned;
         stateSwitchTime = Time.time;
-        SetInstruction("Place cushion on patient's chest, lay right hand flat on it, then pinch with LEFT hand to calibrate");
+        trainerUI.ShowSetupStep(3);
         Debug.Log("Patient spawned — waiting for left hand calibration pinch");
     }
 
@@ -131,11 +130,19 @@ public class PatientPlacer : MonoBehaviour
         // right hand is flat on pillow — fingertip Y is the real surface height
         compressionTracker.CalibrateFromPosition(tipPos.y);
 
+        // TestManager takes over the panel from here
         state = PlacementState.Complete;
-        SetInstruction("Calibrated! Begin compressions");
         Debug.Log($"Chest surface calibrated at Y = {tipPos.y}");
+    }
 
-        Invoke(nameof(HideInstruction), 3f);
+    // --- RECALIBRATION ---
+    // returns to the calibration step with the patient left in place
+    public void BeginRecalibration()
+    {
+        compressionTracker.isCalibrated = false;
+        state = PlacementState.PatientSpawned;
+        stateSwitchTime = Time.time;
+        trainerUI.ShowSetupStep(3);
     }
 
     // --- HELPERS ---
@@ -172,16 +179,5 @@ public class PatientPlacer : MonoBehaviour
         if (t < 0 || t > 3f) return false;
         hitPoint = origin + direction * t;
         return true;
-    }
-
-    private void SetInstruction(string message)
-    {
-        if (instructionCanvas != null) instructionCanvas.SetActive(true);
-        if (instructionText != null) instructionText.text = message;
-    }
-
-    private void HideInstruction()
-    {
-        if (instructionCanvas != null) instructionCanvas.SetActive(false);
     }
 }
