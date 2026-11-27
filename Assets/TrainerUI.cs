@@ -252,6 +252,8 @@ public class TrainerUI : MonoBehaviour
         canvasRect.localScale = Vector3.one * (panelWidthMeters / HudWidth);
         var pos = canvasRect.localPosition;
         canvasRect.localPosition = new Vector3(pos.x, pos.y, distanceMeters);
+        // face the camera: a canvas is read from its -Z side, so any yaw here shows it mirrored
+        canvasRect.localRotation = Quaternion.identity;
 
         BuildSetup();
         BuildHud();
